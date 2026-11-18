@@ -95,7 +95,8 @@ def _run_model_tests(has_torch: bool):
         return
 
     import torch
-    from nine.model import NINE1, tiny_config, small_config, validate_checkpoint_state
+    from nine.model import (NINE1, build_causal_mask, tiny_config,
+                            small_config, validate_checkpoint_state)
     from nine.dataset import TextDataset
 
     # ---- Model forward ----
@@ -138,6 +139,17 @@ def _run_model_tests(has_torch: bool):
     # Pelo menos o prompt deve ser identico (mesma seed)
     assert torch.equal(out_no_cache[:, :16], out_cache[:, :16]), "Prompt diferente!"
     print("[ok] test_model_kv_cache")
+
+    # ---- KV cache mask (q_len=1 deve ver todo o prefixo) ----
+    # A mascara antiga (top-left) deixava a query ver apenas a chave 0.
+    m_one = build_causal_mask(1, 12)
+    assert m_one is not None and m_one.shape == (1, 12)
+    assert bool(m_one.all()), "query unica deve ver todas as chaves"
+    m_chunk = build_causal_mask(4, 12)
+    counts = [int(row.sum()) for row in m_chunk]
+    assert counts == [9, 10, 11, 12], f"mascara errada: {counts}"
+    assert build_causal_mask(5, 5) is None
+    print("[ok] test_model_kv_cache_mask")
 
     # ---- Param count ----
     n = m.num_params()

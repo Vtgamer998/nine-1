@@ -1,364 +1,316 @@
-# 🐉 NINE-1
+# 🎵 NINE-Music
 
-> **IA de programação em PT-BR, construída do zero.**
-> Do tokenizer BPE ao Transformer decoder — tudo implementado em PyTorch puro.
+> **IA de música simbólica em PT-BR, construída do zero.**
+> Um Transformer decoder pequeno que gera tunes folk em **ABC notation** e
+> converte para **MIDI/WAV** — treinável em **CPU no GitHub Codespaces**.
 
-![status](https://img.shields.io/badge/status-v0.4.0--alpha-orange)
+![status](https://img.shields.io/badge/status-v0.5.0--alpha-orange)
 ![python](https://img.shields.io/badge/python-3.10+-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
-[![Test](https://github.com/Vtgamer998/nine-1/actions/workflows/test.yml/badge.svg)](https://github.com/Vtgamer998/nine-1/actions/workflows/test.yml)
+
+Este projeto é um fork musical do [NINE-1](https://github.com/Vtgamer998/nine-1):
+o tokenizer BPE, o Transformer (RoPE + RMSNorm + GQA), o loop de treino e a CLI
+foram reaproveitados. Tudo o que é específico de música (dataset ABC,
+normalização, transposição, síntese MIDI/WAV e UI) foi adicionado aqui.
 
 ---
 
-## 📋 Índice
+## O que é
 
-- [O que é](#o-que-é)
-- [Quickstart](#quickstart)
-- [Arquitetura](#arquitetura)
-- [API](#api)
-- [Segurança](#segurança)
-- [Roadmap](#roadmap)
-- [Desenvolvimento](#desenvolvimento)
-- [Créditos](#créditos)
+- **Gera música simbólica**, não áudio: o modelo escreve ABC notation, um formato
+  de partitura em texto usado por músicos folk há décadas.
+- **Converte automaticamente** o ABC gerado em `.mid` e `.wav` (síntese aditiva
+  local, sem soundfont, sem FluidSynth).
+- **Treina em CPU**: o preset padrão tem ~1,7M parâmetros e roda em um Codespace.
+- **Pipeline completo**: download do dataset → normalização → tokenizer BPE →
+  treino → geração → áudio.
 
----
+### Exemplo de saída
 
-## 🎯 O que é
-
-**NINE-1** é uma IA de geração de código **construída do zero** — do tokenizador BPE byte-level ao Transformer decoder — focada em **Python** e descrições em **português brasileiro**.
-
-### Filosofia
-
-- **Didático**: Código limpo, comentado, sem dependências mágicas
-- **Leve**: Cabe em qualquer celular moderno (~10-50M params)
-- **PT-BR**: Tokenizador com suporte total a acentos, ç, ã, õ, etc.
-- **Seguro**: Validação de checkpoint, sanitização de input, proteção contra path traversal
-
-### Exemplo
-
-```bash
-$ python -m nine.cli "escreva uma funcao fibonacci" --mode instruct --tokens 100
-
---- NINE-1 ---
-def fibonacci(n):
-    if n <= 1:
-        return n
-    a, b = 0, 1
-    for _ in range(n):
-        a, b = b, a + b
-    return a
---------------
+```abc
+X:1
+T:Invencao
+M:6/8
+L:1/8
+K:D
+|:A2F A2F|G2E G2E|F2D F2D|E2C E2C|
+A2F A2F|G2E G2E|F2D E2C|D3 D3:|
 ```
 
+```bash
+python -m nine.music_cli --style jig --num 3
+# gera nine/data/music/samples/tune_01.abc / .mid / .wav
+```
+
+> **Expectativa realista:** é um modelo *tiny* treinado em poucos MB de tunes
+> folk. Ele aprende escalas, motivos, compassos e cadências — não espere uma
+> música produzida como Suno/Udio. A graça é o pipeline inteiro caber em um
+> Codespace e ser auditável do tokenizer ao áudio.
+
 ---
 
-## 🚀 Quickstart
+## 🚀 Quickstart no GitHub Codespaces
 
-### Setup local (Termux/Linux/Mac)
+1. Abra o repositório no GitHub → **Code** → **Codespaces** → **Create codespace**.
+2. Aguarde o `postCreateCommand` instalar PyTorch CPU e preparar o dataset
+   (`scripts/codespace_setup.sh`).
+3. No terminal do Codespace, rode um teste rápido do pipeline:
+
+   ```bash
+   bash scripts/train_music.sh demo
+   ```
+
+4. Treine o modelo padrão (~1,7M parâmetros):
+
+   ```bash
+   bash scripts/train_music.sh cpu
+   ```
+
+5. Gere tunes com áudio:
+
+   ```bash
+   python -m nine.music_cli --style jig --num 3
+   ```
+
+6. Abra a interface web (a porta 7860 é encaminhada automaticamente):
+
+   ```bash
+   python music_ui.py
+   ```
+
+7. Baixe o checkpoint pelo VS Code: clique com o botão direito em
+   `nine/data/music/nine-music.pt` → **Download**.
+
+### Tempo estimado (Codespace 2-core)
+
+| Etapa | Tempo |
+|-------|-------|
+| Setup + dataset + BPE | ~3–5 min |
+| `demo` (300 iters) | ~5–10 min |
+| `cpu` (900 iters) | ~30–75 min |
+
+Com 4 cores o treino é bem mais rápido. Também é possível retomar com mais
+iterações:
 
 ```bash
-git clone https://github.com/Vtgamer998/nine-1
-cd nine-1
+ITERS=1800 bash scripts/train_music.sh cpu
+```
+
+O notebook [`notebooks/train_nine_music_codespace.ipynb`](notebooks/train_nine_music_codespace.ipynb)
+faz o mesmo fluxo passo a passo.
+
+---
+
+## 💻 Local (Linux/Termux/Colab)
+
+```bash
+git clone https://github.com/Vtgamer998/nine-1 nine-music
+cd nine-music
 pip install -r requirements.txt
 ```
 
-### Processar dados seed + treinar BPE tokenizer
+No Termux, o PyTorch oficial não tem wheel para Android; use os pacotes:
 
 ```bash
+pkg install python-numpy python-torch
+pip install typing_extensions sympy
+```
+
+Depois, o pipeline manual:
+
+```bash
+# 1. Dataset ABC + augmentacao por transposicao + tunes sinteticas
+python -m nine.music_data --out nine/data/music --augment 6 --synth 300
+
+# 2. Tokenizer BPE (vocab 512) + corpus.bin
 python -m nine.prep_data \
-    --paths nine/data/seed \
-    --out nine/data/corpus.txt \
-    --train_bpe --vocab 4096 \
-    --bin_out nine/data/corpus.bin \
-    --tok_out nine/data/nine1-tok.json
-```
+    --paths nine/data/music/corpus.txt \
+    --out nine/data/music/corpus_clean.txt \
+    --train_bpe --vocab 512 \
+    --bin_out nine/data/music/music.bin \
+    --tok_out nine/data/music/music-tok.json
 
-### Treinar modelo (recomendado: Google Colab)
-
-Abra o notebook: [`notebooks/train_nine1.ipynb`](notebooks/train_nine1.ipynb)
-
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Vtgamer998/nine-1/blob/main/notebooks/train_nine1.ipynb)
-
-Ou, se tiver GPU:
-
-```bash
+# 3. Treino (equivalente ao preset cpu)
 python -m nine.train \
-    --data nine/data/corpus.bin \
-    --tok nine/data/nine1-tok.json \
-    --out nine/data/nine1-base.pt \
-    --vocab 4096 --block_size 256 \
-    --n_layer 6 --n_head 6 --n_kv_heads 4 --n_embd 384 \
-    --batch_size 64 --max_iters 2000
+    --data nine/data/music/music.bin \
+    --tok nine/data/music/music-tok.json \
+    --out nine/data/music/nine-music.pt \
+    --vocab 512 --block_size 192 \
+    --n_layer 4 --n_head 4 --n_kv_heads 2 --n_embd 192 \
+    --batch_size 24 --max_iters 900 --lr 7e-4 --device cpu
+
+# 4. Gerar
+python -m nine.music_cli --num 3 --style reel
 ```
 
-### CLI
+Para GPU, use `bash scripts/train_music.sh gpu` (ou o notebook
+[`notebooks/train_nine1.ipynb`](notebooks/train_nine1.ipynb) do projeto
+original como referência).
+
+---
+
+## 🎛️ Comandos
+
+| Comando | O que faz |
+|---------|-----------|
+| `bash scripts/train_music.sh demo` | Teste rápido do pipeline (modelo ~1M) |
+| `bash scripts/train_music.sh cpu` | Treino padrão para Codespaces (~1,7M) |
+| `bash scripts/train_music.sh gpu` | Preset maior (~13M) para CUDA |
+| `python -m nine.music_data ...` | Baixa/normaliza/transpõe o dataset ABC |
+| `python -m nine.prep_data ...` | Treina BPE e gera `.bin` |
+| `python -m nine.music_cli ...` | Gera ABC + MIDI + WAV |
+| `python music_ui.py` | Interface Gradio (porta 7860) |
+| `python tests/test_music.py` | Testes de ABC/MIDI/dataset (sem torch) |
+
+### Opções úteis da geração
 
 ```bash
-# Modo livre
-python -m nine.cli "def soma(a, b):" --ckpt nine/data/nine1-base.pt --tokens 80
-
-# Modo instruct (fine-tuned)
-python -m nine.cli "crie uma classe Pilha" --mode instruct --ckpt nine/data/nine1-base.pt
-
-# Modo chat interativo
-python -m nine.cli --mode chat --ckpt nine/data/nine1-base.pt
+python -m nine.music_cli \
+  --style jig          # reel | jig | waltz | slip | air
+  --key Am             # tonalidade desejada
+  --temp 0.9           # criatividade
+  --top_k 50 --top_p 0.95
+  --tokens 320         # tamanho da tune
+  --num 3              # varias amostras
+  --prompt "X:1\nT:Minha tune\nM:6/8\nL:1/8\nK:G\n|:"
 ```
 
-### Web UI
-
-```bash
-pip install gradio
-bash run_webui.sh --share
-```
+Saída: `nine/data/music/samples/tune_01.{abc,mid,wav}`, etc.
 
 ---
 
-## 🏗️ Arquitetura
+## 🧠 Como funciona
 
-### Visão Geral
+### 1. Dataset
 
-```
-                 +-----------+
-                 |  Tokens   |
-                 +-----+-----+
-                       |
-                 +-----v-----+
-                 |  WTE (emb)|
-                 +-----+-----+
-                       |
-            +----------v----------+
-            |   Dropout            |
-            +----------+----------+
-                       |
-          +------------v------------+
-          |  Block x N              |
-          |  +------------------+   |
-          |  | RMSNorm -> Attn  |   |
-          |  | +-> RMSNorm->MLP |   |
-          |  +------------------+   |
-          +------------+------------+
-                       |
-                 +-----v-----+
-                 |  RMSNorm   |
-                 +-----+-----+
-                       |
-                 +-----v-----+
-                 |  LM Head   |
-                 +-----+-----+
-                       |
-                   logits
-```
+- **Nottingham Music Database** (`ABC_cleaned`): ~1.100 tunes folk
+  tradicionais (jigs, reels, waltzes, morris, etc.), baixadas em runtime.
+- **Normalização**: remove acordes, comentários, campos auxiliares e grace
+  notes; mantém `X/T/M/L/K` e o corpo musical; tunes com mudança de `K:` são
+  divididas em seções.
+- **Augmentação**: cada tune é transposta cromaticamente para 6 tonalidades
+  (`--augment 6`), com acidentes e armaduras recalculados nota a nota.
+- **Fallback offline**: `nine/music_abc.py` gera tunes sintéticas no estilo folk
+  (motivos, repetições, cadências) se o download falhar.
+- **Split**: 5% das tunes base vão para validação; as transposições da mesma
+  tune nunca aparecem nos dois lados.
 
-### Tokenizer BPE
+### 2. Tokenizer
 
-- **Base**: 256 bytes mapeados para Unicode visível (GPT-2 style)
-- **Special tokens**: `<|pad|>`, `<|bos|>`, `<|eos|>`, `<|unk|>`
-- **Regex**: GPT-2 style adaptado para PT-BR (acentos, ç, ã, õ)
-- **Treino**: Algoritmo BPE padrão com contagem de pares
-- **Segurança**: Limite de tamanho no encode/decode, validação de IDs
+BPE byte-level com vocabulário de 512 tokens, treinado no próprio corpus ABC.
+O encode foi otimizado com índice de ranks + cache, então preparar ~1,7 MB de
+corpus leva poucos segundos.
 
-### Transformer Decoder
+### 3. Modelo
 
-| Componente | Detalhes |
-|------------|----------|
-| **Positional Encoding** | RoPE (Rotary Position Embeddings) — default; fallback para Learned WPE |
-| **Normalização** | RMSNorm (pré-norm) — mais estável que LayerNorm |
-| **Atenção** | GQA (Grouped Query Attention) — Multi-head causal self-attention |
-| **MLP** | Linear → GELU → Linear (expansão 4x) |
-| **KV Cache** | Sim — geração O(n) em vez de O(n²) |
-| **FlashAttention** | Automático via `torch.nn.functional.scaled_dot_product_attention` |
+O mesmo Transformer decoder do NINE-1, implementado em PyTorch puro:
 
-### Grouped Query Attention (GQA)
+- **RoPE** (Rotary Position Embeddings)
+- **RMSNorm** pré-norm
+- **GQA** (Grouped Query Attention) — `n_head=4`, `n_kv_heads=2`
+- **MLP** GELU com expansão 4x
+- **KV Cache** na geração
+- Pesos amarrados (embedding ↔ lm_head)
 
-A NINE-1 usa **GQA** (Ainslie et al., 2023) para reduzir o tamanho do KV Cache sem perder qualidade:
+Presets:
 
-- `n_head` queries, `n_kv_heads ≤ n_head` keys/values
-- Cada head K/V é compartilhada por `n_head / n_kv_heads` queries
-- KV Cache reduzido por fator de `n_head / n_kv_heads`
+| Preset | Params | layers | heads | embd | block | iters |
+|--------|--------|--------|-------|------|-------|-------|
+| `demo` | ~1,2M | 4 | 4 | 160 | 128 | 300 |
+| `cpu` | ~1,7M | 4 | 4 | 192 | 192 | 900 |
+| `gpu` | ~13M | 8 | 6 | 384 | 384 | 3000 |
 
-### LoRA (Fine-tuning)
+### 4. Geração e áudio
 
-Implementação própria de Low-Rank Adaptation (Hu et al., 2021):
-- Congela pesos do modelo base
-- Adiciona pares A/B low-rank nas matrizes Q, K, V (target: "qkv")
-- `LoRALinear` com dropout e scaling `alpha / r`
+- Amostragem com temperatura, top-k, top-p e repetition penalty.
+- A geração para no próximo cabeçalho `X:` da ABC.
+- O texto gerado é filtrado para conter apenas caracteres musicais válidos.
+- `nine/music_midi.py` parseia a ABC (notas, acidentes por compasso, durações,
+  armadura) e escreve:
+  - **MIDI** SMF formato 0 (implementado do zero, sem `mido`);
+  - **WAV** mono 16-bit com síntese aditiva (sem soundfont), usando NumPy
+    quando disponível e fallback em Python puro.
 
 ---
 
-## 📖 API
-
-### Módulos
-
-| Módulo | Descrição |
-|--------|-----------|
-| `nine.model` | `NINE1`, `NINEConfig`, `tiny_config()`, `small_config()`, `medium_config()` |
-| `nine.tokenizer` | `BPETokenizer` — treino, encode, decode, save/load |
-| `nine.train` | Pré-treinamento do zero |
-| `nine.finetune` | Fine-tuning LoRA em dataset instrucional |
-| `nine.dpo_train` | Alinhamento com Direct Preference Optimization |
-| `nine.cli` | Interface de linha de comando (modos: base, instruct, chat) |
-| `nine.webui` | Interface Gradio web |
-| `nine.fuse` | Fusão do modelo base + LoRA para inferência |
-| `nine.dataset` | `TextDataset`, `get_batch` — carregamento de dados |
-| `nine.prep_data` | Pré-processamento de corpus e treino do tokenizer |
-| `nine.to_gguf` | Conversor para GGUF + export SafeTensors |
-| `nine.quantize` | Quantização float16 e int8 |
-
-### NINEConfig
-
-```python
-@dataclass
-class NINEConfig:
-    vocab_size: int = 512
-    block_size: int = 256
-    n_layer: int = 6
-    n_head: int = 6
-    n_kv_heads: int = 0       # 0 = MHA (mesmo que n_head)
-    n_embd: int = 384
-    dropout: float = 0.0
-    bias: bool = False
-    mlp_ratio: float = 4.0
-    use_rope: bool = True
-```
-
-### Configs pré-definidas
-
-| Config | Params | n_layer | n_head | n_kv | n_embd | ctx |
-|--------|--------|---------|--------|------|--------|-----|
-| `tiny_config()` | ~10M | 6 | 6 | 4 | 384 | 256 |
-| `small_config()` | ~30M | 10 | 8 | 4 | 512 | 512 |
-| `medium_config()` | ~100M | 16 | 12 | 4 | 768 | 1024 |
-
----
-
-## 🛡️ Segurança
-
-A NINE-1 implementa várias camadas de segurança:
-
-### Checkpoint
-- `validate_checkpoint_state()` — detecta NaN/Inf em tensores
-- `safe_load_checkpoint()` — usa `weights_only=True` do PyTorch
-- Verificação de chaves mínimas e dimensões esperadas
-
-### Input
-- `sanitize_prompt()` — remove caracteres de controle, limita tamanho
-- `validate_input_ids()` — previne tokens fora do vocabulário
-- `validate_ckpt_path()` — proteção contra path traversal
-
-### Tokenizer
-- `validate_token_ids()` — range check de IDs
-- `sanitize_filename_component()` — remove caracteres perigosos
-- Limites de tamanho em encode (`MAX_ENCODE_CHARS`) e decode (`MAX_DECODE_IDS`)
-
-### Geração
-- Clamping de temperatura (evita divisão por zero)
-- Limite de `max_new_tokens` por `block_size`
-- Repetition penalty configurável
-
----
-
-## 🗺️ Roadmap
-
-### Concluído ✅
-
-- [x] Tokenizer BPE byte-level com suporte PT-BR
-- [x] Transformer decoder com RoPE + RMSNorm
-- [x] KV Cache para geração eficiente
-- [x] GQA (Grouped Query Attention)
-- [x] LoRA (implementação própria)
-- [x] CLI em PT-BR (modos base, instruct, chat)
-- [x] Validação de segurança em checkpoints e inputs
-- [x] Gradient accumulation no treino
-- [x] Interface Gradio web
-- [x] Conversor GGUF + export SafeTensors
-- [x] DPO (Direct Preference Optimization)
-- [x] Google Colab notebook
-- [x] CI via GitHub Actions
-
-### Próximos 🔄
-
-- [ ] Avaliação em HumanEval-pt
-- [ ] Suporte a loading de checkpoints GGUF
-- [ ] Attention Sink / Sliding Window para contexto maior
-- [ ] Dataset de instruções PT-BR maior
-- [ ] App Android nativo (via Chaquopy ou Termux)
-
-### Futuro 🔮
-
-- [ ] MoE (Mixture of Experts) leve
-- [ ] Quantização INT4/INT8 on-the-fly
-- [ ] Fine-tuning com QLoRA
-- [ ] Suporte a mais linguagens de programação
-
----
-
-## 🔧 Desenvolvimento
-
-### Estrutura do projeto
+## 📁 Estrutura
 
 ```
-nine-1/
+nine-music/
 ├── nine/
-│   ├── __init__.py         # v0.4.0
-│   ├── _pat.py             # Regex fallback patterns
-│   ├── model.py            # NINE1, NINEConfig, GQA, RoPE
-│   ├── tokenizer.py        # BPETokenizer byte-level
-│   ├── train.py            # Pré-treinamento
-│   ├── finetune.py         # LoRA fine-tuning
-│   ├── dpo_train.py        # DPO alignment
-│   ├── cli.py              # CLI PT-BR
-│   ├── webui.py            # Gradio interface
-│   ├── fuse.py             # Model fusion (base + LoRA)
-│   ├── dataset.py          # TextDataset, get_batch
-│   ├── prep_data.py        # Corpus preprocessing
-│   ├── to_gguf.py          # GGUF converter
-│   ├── quantize.py         # Quantization
-│   └── data/
-│       ├── seed/           # Seed datasets (31 arquivos)
-│       ├── instruct_seed.py
-│       └── synthetic_examples.py
+│   ├── music_abc.py       # parsing, normalizacao, transposicao, tunes sinteticas
+│   ├── music_data.py      # download Nottingham + augmentacao + corpus
+│   ├── music_midi.py      # ABC -> MIDI/WAV
+│   ├── music_cli.py       # CLI de geracao
+│   ├── model.py           # Transformer (RoPE, RMSNorm, GQA, KV cache)
+│   ├── tokenizer.py       # BPE byte-level (encode otimizado)
+│   ├── train.py           # pre-treinamento
+│   ├── prep_data.py       # tokenizer + corpus.bin
+│   └── ...                # modulos originais do NINE-1 (codigo)
+├── music_ui.py            # interface Gradio
+├── scripts/
+│   ├── train_music.sh     # treino por preset
+│   └── codespace_setup.sh # setup automatico do Codespaces
 ├── notebooks/
-│   └── train_nine1.ipynb   # Colab training notebook
+│   └── train_nine_music_codespace.ipynb
 ├── tests/
-│   └── test_basic.py       # 18 testes (8 sem torch)
-├── .github/workflows/
-│   └── test.yml            # CI
+│   ├── test_music.py      # ABC/MIDI/dataset (sem torch)
+│   └── test_basic.py      # testes do NINE-1
+├── .devcontainer/
+│   └── devcontainer.json
 ├── requirements.txt
-├── requirements-web.txt
-├── run_webui.sh
-└── README.md
+└── requirements-web.txt
 ```
 
-### Testes
+---
+
+## 🧪 Testes
 
 ```bash
-# Todos os testes (requer torch)
-python -m pytest tests/test_basic.py -v
+# Testes de musica (nao precisam de torch)
+python tests/test_music.py
 
-# Só tokenizer (sem torch)
+# Testes originais do NINE-1
 python tests/test_basic.py
 
-# Verificação de sintaxe
-for f in nine/*.py tests/test_basic.py; do python -m py_compile "$f"; done
+# Sintaxe de todos os modulos
+for f in nine/*.py tests/*.py app.py music_ui.py; do python -m py_compile "$f"; done
 ```
 
-### CI/CD
-
-GitHub Actions roda em todo push para `main`:
-- Python 3.10, 3.11, 3.12
-- Testes do tokenizer
-- Verificação de sintaxe de todos os módulos
+O CI do GitHub Actions roda os dois conjuntos em Python 3.10–3.12.
 
 ---
 
-## 📜 Créditos
+## ⚠️ Limitações e roadmap
 
-- **nanoGPT** (Andrej Karpathy) — inspiração para arquitetura e loop de treino
-- **GPT-2** (Radford et al.) — BPE byte-level e pré-norm Transformer
-- **LoRA** (Hu et al., Microsoft Research) — low-rank adaptation
-- **GQA** (Ainslie et al., Google) — grouped query attention
-- **RoPE** (Su et al.) — rotary position embeddings
+**Limitações atuais**
 
-## 📄 Licença
+- Modelo tiny: tunes simples e repetitivas; sem letra, harmonia ou arranjo.
+- Só o subconjunto de ABC usado no dataset (sem ornamentos complexos,
+  polifonia, múltiplas vozes ou letras).
+- O WAV é uma síntese didática (timbre de órgão simples), não um instrumento
+  real.
+- O treino em CPU é lento; qualidade maior pede GPU.
 
-MIT — use, modifique, distribua. Atribuição apreciada.
+**Roadmap**
+
+- [ ] Tokenizer musical (notas/durações como tokens) para contextos maiores
+- [ ] Dataset com MIDI (Lakh/Maestro) e múltiplas vozes
+- [ ] Fine-tuning em tunes do usuário (LoRA)
+- [ ] Renderização com soundfont (FluidSynth) no Codespace
+- [ ] Exportação MusicXML
+- [ ] App Android via Termux
+
+---
+
+## 📜 Dados, licença e créditos
+
+- **Código**: MIT (herdado do NINE-1).
+- **Dados do Nottingham Music Database**: GPL-3.0, de Eric Foxley e
+  colaboradores, distribuídos pelo repositório
+  [jukedeck/nottingham-dataset](https://github.com/jukedeck/nottingham-dataset).
+  Os dados **não** são versionados aqui; são baixados em runtime para
+  `nine/data/music/raw/`. Veja `nine/data/music/SOURCE.txt` após o download.
+- **Tunes sintéticas**: geradas pelo próprio projeto.
+- **Agradecimentos**: NINE-1, nanoGPT (Andrej Karpathy), GPT-2 (Radford et al.),
+  RoPE (Su et al.), GQA (Ainslie et al.), RMSNorm (Zhang & Sennrich).

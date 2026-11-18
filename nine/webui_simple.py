@@ -31,7 +31,7 @@ from .fuse import load_fused_model
 
 MAX_CONTEXT_TOKENS = 2048
 MAX_NEW_TOKENS = 512
-VERSION = "NINE-1 v0.4.0"
+VERSION = "NINE-1 v0.5.0"
 
 
 # ---------------------------------------------------------------------------

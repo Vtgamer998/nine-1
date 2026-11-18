@@ -140,6 +140,9 @@ class BPETokenizer:
             self._pat_fallback = True
         self._byte_encoder = _byte_encoder
         self._byte_decoder = _byte_decoder
+        # Indice de ranks para encode BPE eficiente (par -> ordem do merge)
+        self._ranks: Dict[Tuple[str, str], int] = {}
+        self._cache: Dict[str, Tuple[int, ...]] = {}
 
     def _get_regex(self) -> re.Pattern:
         """Retorna regex compilado (com fallback para ambientes sem suporte a \\p{L})."""
@@ -209,10 +212,20 @@ class BPETokenizer:
         # Trunca vocab ao tamanho definido
         self.vocab = {k: v for k, v in self.vocab.items() if k < self.vocab_size}
         self.token_to_id = {v: k for k, v in self.vocab.items()}
+        self._build_ranks()
 
         if verbose:
             print(f"Tokenizer treinado: {len(self.vocab)} tokens, {len(self.merges)} merges")
         return self
+
+    def _build_ranks(self):
+        """Reconstroi o indice de ranks dos merges (ordem de treino)."""
+        pairs = sorted(
+            self.merges.keys(),
+            key=lambda p: self.token_to_id.get(self.merges[p], 0),
+        )
+        self._ranks = {p: i for i, p in enumerate(pairs)}
+        self._cache.clear()
 
     @staticmethod
     def _apply_merge(word: Tuple[str, ...], pair: Tuple[str, str], new_token: str):
@@ -257,20 +270,37 @@ class BPETokenizer:
         for chunk in pat.findall(text):
             if not chunk:
                 continue
+            cached = self._cache.get(chunk)
+            if cached is not None:
+                ids.extend(cached)
+                continue
+
             # Converte para bytes, mapeia para Unicode visivel
             byte_list = list(chunk.encode("utf-8"))
             word = tuple(self._byte_encoder[b] for b in byte_list)
 
-            # Aplica merges BPE
-            for pair_key in sorted(self.merges.keys(),
-                                   key=lambda p: self.token_to_id.get(self.merges[p], 0)):
-                merged = self._apply_merge(word, pair_key, self.merges[pair_key])
-                if len(merged) < len(word):
-                    word = merged
+            # Aplica merges BPE em ordem de rank (mais barato que varrer
+            # todos os merges para cada chunk)
+            while len(word) > 1:
+                best_rank = None
+                best_pair = None
+                for i in range(len(word) - 1):
+                    pair = (word[i], word[i + 1])
+                    rank = self._ranks.get(pair)
+                    if rank is not None and (best_rank is None or rank < best_rank):
+                        best_rank = rank
+                        best_pair = pair
+                if best_pair is None:
+                    break
+                word = self._apply_merge(word, best_pair, self.merges[best_pair])
 
-            for token in word:
-                if token in self.token_to_id:
-                    ids.append(self.token_to_id[token])
+            chunk_ids = tuple(
+                self.token_to_id[t] for t in word if t in self.token_to_id
+            )
+            # Cache limitado para evitar crescimento sem controle
+            if len(self._cache) < 100_000:
+                self._cache[chunk] = chunk_ids
+            ids.extend(chunk_ids)
 
         if add_eos and EOS_TOKEN in self.token_to_id:
             ids.append(self.token_to_id[EOS_TOKEN])
@@ -389,6 +419,7 @@ class BPETokenizer:
                 raise ValueError(f"Formato de merges invalido: {key!r}")
             a, b = key.split(sep, 1)
             tok.merges[(a, b)] = token
+        tok._build_ranks()
         return tok
 
 

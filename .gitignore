@@ -21,3 +21,11 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# music data / generated audio
+nine/data/music/
+*.mid
+*.wav
+
+# notebooks / UI temporaria
+.ipynb_checkpoints/

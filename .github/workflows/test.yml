@@ -29,8 +29,11 @@ jobs:
     - name: Run tokenizer tests
       run: python tests/test_basic.py
 
+    - name: Run music tests (ABC/MIDI/dataset)
+      run: python tests/test_music.py
+
     - name: Check syntax (all modules)
       run: |
-        for f in nine/*.py tests/test_basic.py; do
+        for f in nine/*.py tests/*.py app.py music_ui.py; do
           python -m py_compile "$f"
         done

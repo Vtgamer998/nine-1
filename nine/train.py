@@ -43,6 +43,8 @@ def parse_args():
     p.add_argument("--block_size", type=int, default=512)
     p.add_argument("--n_layer", type=int, default=8)
     p.add_argument("--n_head", type=int, default=8)
+    p.add_argument("--n_kv_heads", type=int, default=0,
+                   help="cabecas K/V para GQA (0 = MHA)")
     p.add_argument("--n_embd", type=int, default=512)
     p.add_argument("--batch_size", type=int, default=32)
     p.add_argument("--lr", type=float, default=3e-4)
@@ -144,6 +146,7 @@ def main():
         block_size=args.block_size,
         n_layer=args.n_layer,
         n_head=args.n_head,
+        n_kv_heads=args.n_kv_heads,
         n_embd=args.n_embd,
         dropout=0.0,
         bias=False,
@@ -155,7 +158,8 @@ def main():
     n_params = model.num_params() / 1e6
     print(f"NINE-1 (base): {n_params:.2f}M parametros | "
           f"vocab={cfg.vocab_size} block={cfg.block_size} "
-          f"layers={cfg.n_layer} heads={cfg.n_head} embd={cfg.n_embd}")
+          f"layers={cfg.n_layer} heads={cfg.n_head} kv={cfg.n_kv_heads or cfg.n_head} "
+          f"embd={cfg.n_embd}")
 
     if args.tok:
         print(f"Tokenizer BPE: {args.tok}")

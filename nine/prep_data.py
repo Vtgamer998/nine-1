@@ -198,7 +198,14 @@ def main():
     print("Codificando corpus em .bin...")
     if args.train_bpe:
         bt = BPETokenizer.load(args.tok_out)
-        ids = bt.encode(text)
+        # Codifica em blocos para respeitar o limite de seguranca do encode
+        chunk_chars = 500_000
+        ids: List[int] = []
+        for start in range(0, len(text), chunk_chars):
+            ids.extend(bt.encode(text[start:start + chunk_chars]))
+            done = min(len(text), start + chunk_chars)
+            print(f"  {done:,}/{len(text):,} caracteres", end="\r")
+        print()
         if HAS_NUMPY:
             arr = np.array(ids, dtype=np.uint16)
         else:
@@ -211,9 +218,12 @@ def main():
     if HAS_NUMPY and isinstance(arr, np.ndarray):
         arr.tofile(args.bin_out)
     else:
-        import struct
+        from array import array
+        buf = array("H", arr)
+        if sys.byteorder != "little":
+            buf.byteswap()
         with open(args.bin_out, "wb") as f:
-            f.write(struct.pack(f"<{len(arr)}H", *arr))
+            buf.tofile(f)
     bin_size = os.path.getsize(args.bin_out)
     print(f"Salvo {args.bin_out} ({bin_size:,} bytes, {len(ids):,} tokens)")
 

@@ -226,6 +226,14 @@ def apply_rotary_emb(
     return xq_rot.to(xq.dtype), xk_rot.to(xk.dtype)
 
 
+def build_causal_mask(q_len: int, kv_len: int, device=None):
+    """Mascara causal alinhada a direita para KV Cache (None se quadrada)."""
+    if kv_len == q_len:
+        return None
+    mask = torch.ones(q_len, kv_len, dtype=torch.bool, device=device)
+    return torch.tril(mask, diagonal=kv_len - q_len)
+
+
 class CausalSelfAttention(nn.Module):
     """Atencao causal multi-cabeca com projecao QKV e KV Cache.
 
@@ -327,7 +335,13 @@ class CausalSelfAttention(nn.Module):
 
         T_full = k.size(2)
 
-        if hasattr(F, "scaled_dot_product_attention"):
+        # Mascara causal alinhada ao cache: quando q_len < kv_len (geracao com
+        # KV Cache), is_causal=True do SDPA usa alinhamento top-left e deixa a
+        # query ver apenas a primeira chave. Nesse caso usamos uma mascara
+        # explicita permitindo todas as posicoes passadas.
+        attn_mask = build_causal_mask(T, T_full, device=x.device)
+
+        if hasattr(F, "scaled_dot_product_attention") and attn_mask is None:
             y = F.scaled_dot_product_attention(
                 q, k, v,
                 attn_mask=None,
@@ -336,7 +350,11 @@ class CausalSelfAttention(nn.Module):
             )
         else:
             att = (q @ k.transpose(-2, -1)) * (1.0 / math.sqrt(self.head_dim))
-            att = att.masked_fill(~self.mask[:, :, :T, :T_full], float("-inf"))
+            if attn_mask is None:
+                causal_mask = self.mask[:, :, :T, :T_full]
+            else:
+                causal_mask = attn_mask.view(1, 1, T, T_full)
+            att = att.masked_fill(~causal_mask, float("-inf"))
             att = F.softmax(att, dim=-1)
             y = att @ v
 
