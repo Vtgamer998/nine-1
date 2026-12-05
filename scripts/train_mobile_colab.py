@@ -62,7 +62,11 @@ def is_colab() -> bool:
 
 
 def unpack_repo() -> None:
-    """Descompacta o tarball no Colab (idempotente)."""
+    """Descompacta o tarball no Colab. Idempotente via marker."""
+    marker = REPO / ".unpacked_ok"
+    if marker.exists():
+        log(f"repo ja descompactado ({REPO}); reutilizando")
+        return
     tar = Path("/content") / "nine-1-mobile.tar.gz"
     if not tar.exists():
         log(f"tarball nao encontrado em {tar}; usando repo existente")
@@ -70,6 +74,7 @@ def unpack_repo() -> None:
     REPO.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(REPO, ignore_errors=True)
     shutil.unpack_archive(tar, REPO)
+    marker.write_text("ok")
     log(f"repo descompactado em {REPO}")
 
 
@@ -239,6 +244,16 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
+    debug_log = ARTIFACTS / "colab-debug.log"
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    with open(debug_log, "a", encoding="utf-8") as dbg:
+        dbg.write(f"--- inicio {time.strftime('%H:%M:%S')} argv={argv or sys.argv[1:]}\n")
+
+    def dbg(msg: str) -> None:
+        with open(debug_log, "a", encoding="utf-8") as fh:
+            fh.write(msg + "\n")
+        log(msg)
+
     variants = [v.strip() for v in args.variants.split(",") if v.strip()]
     if not variants:
         print("[erro] --variants vazio")
@@ -264,13 +279,22 @@ def main(argv: Optional[List[str]] = None) -> int:
         pass
     log(f"torch cuda disponivel: {use_gpu}")
 
+    # O .bin pode nao ter sido enviado no tarball: so confia no tokenizer se o
+    # .bin tambem existir.
+    bin_path = DATA_DIR / "corpus-mobile.bin"
+    if not bin_path.exists():
+        log(f"corpus .bin ausente; preparando ({bin_path})")
+        prepare_corpus(args.vocab, args.block_size)
+    elif not tokenizer.exists():
+        prepare_corpus(args.vocab, args.block_size)
+
     produced: List[Path] = []
     for variant in variants:
         if variant not in VARIANTS:
             log(f"variante desconhecida, pulando: {variant}")
             continue
         started = time.time()
-        ckpt = train_variant(variant, DATA_DIR / "corpus-mobile.bin",
+        ckpt = train_variant(variant, bin_path,
                              args.vocab, args.block_size,
                              args.epochs, use_gpu, max_iters=args.max_iters)
         gguf = export_gguf(ckpt, variant, tokenizer)

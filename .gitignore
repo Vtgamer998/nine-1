@@ -33,3 +33,9 @@ nine/data/music/
 # gguf (artefatos de release, nao versionar)
 *.gguf
 vendor/gguf-py/gguf/__pycache__/
+
+# artefatos locais de teste
+nine-1-mobile.tar.gz
+runner_generated.py
+colab-job.log
+colab_output/

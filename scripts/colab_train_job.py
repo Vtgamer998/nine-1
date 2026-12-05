@@ -80,7 +80,7 @@ def make_tarball(dest: Path, exclude: Sequence[str] = ()) -> Path:
     if dest.exists():
         dest.unlink()
     exclude_dirs = {".git", "__pycache__", ".mypy_cache", ".pytest_cache",
-                    "build", "results", "colab_output", "vendor"}
+                    "build", "results", "colab_output"}
     exclude_dirs.update(exclude)
     n = 0
     with tarfile.open(dest, "w:gz", compresslevel=6) as tar:
@@ -101,9 +101,42 @@ def make_tarball(dest: Path, exclude: Sequence[str] = ()) -> Path:
 # Pipeline
 # ---------------------------------------------------------------------------
 
+# O CLI do Colab nao repassa argv para `colab exec --file`, entao geramos um
+# runner com os argumentos embutidos e fazemos upload/exec dele.
+RUNNER = '''#!/usr/bin/env python3
+import runpy
+import shutil
+import sys
+from pathlib import Path
+
+REPO = Path("/content/nine-1")
+tarball = Path("/content/nine-1-mobile.tar.gz")
+
+# 1. descompacta o repo (idempotente: um marker evita re-descompactar)
+MARKER = REPO / ".unpacked_ok"
+if tarball.exists() and not MARKER.exists():
+    shutil.rmtree(REPO, ignore_errors=True)
+    shutil.unpack_archive(tarball, REPO)
+    MARKER.write_text("ok")
+
+# 2. roda o pipeline com os argumentos do job
+sys.argv = [
+    str(REPO / "scripts" / "train_mobile_colab.py"),
+    "--variants", "{variants}",
+    "--epochs", "{epochs}",
+    "--vocab", "{vocab}",
+    "--block_size", "{block_size}",
+    "--max-iters", "{max_iters}",
+]
+runpy.run_path(str(REPO / "scripts" / "train_mobile_colab.py"),
+               run_name="__main__")
+'''
+
+
 def colab_job(variants: List[str], timeout: float, gpu: Optional[str],
               session: str, num_epochs: int, vocab: int, block_size: int,
-              reuse: bool, keep_session: bool) -> Path:
+              reuse: bool, keep_session: bool,
+              max_iters: Optional[int] = None) -> Path:
     if not variants:
         raise ValueError("nenhuma variante selecionada")
     remote_script = REPO_ROOT / "scripts" / "train_mobile_colab.py"
@@ -113,6 +146,15 @@ def colab_job(variants: List[str], timeout: float, gpu: Optional[str],
     tarball = REPO_ROOT / TARBALL
     make_tarball(tarball)
 
+    runner = REPO_ROOT / "runner_generated.py"
+    runner.write_text(RUNNER.format(
+        variants=",".join(variants),
+        epochs=num_epochs,
+        vocab=vocab,
+        block_size=block_size,
+        max_iters="" if max_iters is None else max_iters,
+    ))
+
     # 1. sessao ----------------------------------------------------------------
     if reuse:
         existing = run_colab(["sessions"], quiet=True)
@@ -121,35 +163,32 @@ def colab_job(variants: List[str], timeout: float, gpu: Optional[str],
     create_args = ["new", "--session", session]
     if gpu:
         create_args += ["--gpu", gpu]
-    proc = run_colab(create_args, timeout=180)
+    proc = run_colab(create_args, timeout=420)
     show(proc, 1500)
     if proc.returncode != 0:
         raise RuntimeError("falha ao criar sessao Colab")
 
     try:
         # 2. upload ------------------------------------------------------------
-        for local, remote in (
-            (tarball, f"{REMOTE_DIR}/../{TARBALL}"),
-            (remote_script, "/content/train_mobile_colab.py"),
-        ):
+        # NOTA: `colab exec --file` le o arquivo LOCALMENTE e envia o codigo para
+        # a VM, por isso o runner NAO e enviado: so o tarball do repo.
+        uploads = (
+            (tarball, "/content/" + TARBALL),
+        )
+        for local, remote in uploads:
             proc = run_colab(["upload", str(local), remote, "--session", session],
-                            timeout=600)
-            show(proc, 1200)
+                            timeout=1200)
+            show(proc, 1500)
             if proc.returncode != 0:
                 raise RuntimeError(f"falha no upload de {local}")
 
         # 3. exec --------------------------------------------------------------
-        args_tail = ["--variants", ",".join(variants),
-                     "--epochs", str(num_epochs),
-                     "--vocab", str(vocab),
-                     "--block-size", str(block_size)]
         cmd = ["exec", "--session", session,
-              "--file", "/content/train_mobile_colab.py",
-              "--timeout", str(timeout),
-              *args_tail]
-        print(f"[colab] treinando {variants} (timeout {timeout}s)...")
+               "--file", str(runner),
+               "--timeout", str(int(timeout))]
+        print(f"[colab] treinando {variants} (timeout {int(timeout)}s)...")
         proc = run_colab(cmd, timeout=int(timeout) + 600)
-        show(proc, 4000)
+        show(proc, 6000)
         if proc.returncode != 0:
             print("[colab] AVISO: exec retornou codigo != 0")
 
@@ -163,20 +202,22 @@ def colab_job(variants: List[str], timeout: float, gpu: Optional[str],
         artifacts = [
             "nine-1-lite-f16.gguf", "nine-1-pro-f16.gguf",
             "nine1-lite.pt", "nine1-pro.pt",
-            "nine1-tokenizer.json",
+            "nine1-mobile-tok.json",
             "manifest-lite.json", "manifest-pro.json",
+            "colab-debug.log",
         ]
         for name in artifacts:
             remote = f"{REMOTE_DIR}/artifacts/{name}"
             local = out_dir / name
             proc = run_colab(["download", remote, str(local), "--session", session],
-                            quiet=True, timeout=900)
+                            quiet=True, timeout=1200)
             if proc.returncode == 0 and local.exists():
                 print(f"[dl] {name} ({local.stat().st_size / 1024:.1f} KiB)")
             else:
                 print(f"[dl] indisponivel: {name}")
         return out_dir
     finally:
+        runner.unlink(missing_ok=True)
         if not keep_session:
             print("[colab] encerrando sessao...")
             stop = run_colab(["stop", "--session", session], quiet=True, timeout=180)
@@ -207,6 +248,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
                    help="busca sessao existente antes de criar")
     p.add_argument("--keep-session", action="store_true",
                    help="nao encerra a sessao ao terminar")
+    p.add_argument("--max-iters", type=int, default=None,
+                   help="sobrescreve max_iters por variante (teste rapido)")
     return p.parse_args(argv)
 
 
@@ -229,7 +272,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
               gpu=args.gpu or None, session=args.session,
               num_epochs=args.num_epochs, vocab=args.vocab,
               block_size=args.block_size, reuse=args.reuse,
-              keep_session=args.keep_session)
+              keep_session=args.keep_session, max_iters=args.max_iters)
     print("[done] artefatos em colab_output/")
     return 0
 
