@@ -150,6 +150,8 @@ def main():
     p.add_argument("--vocab", type=int, default=4096)
     p.add_argument("--tok_out", type=str, default="nine/data/nine1-tok.json")
     p.add_argument("--bin_out", type=str, default="nine/data/corpus.bin")
+    p.add_argument("--pattern", type=str, default="nine", choices=["nine", "gpt2"],
+                   help="regex do pre-tokenizer: 'gpt2' para compatibilidade com llama.cpp")
     args = p.parse_args()
 
     # Coleta arquivos com seguranca
@@ -189,7 +191,7 @@ def main():
             print("[aviso] Corpus muito pequeno para treinar BPE (< 1000 chars)")
         else:
             print("Treinando tokenizer BPE (do zero)...")
-            bt = BPETokenizer(vocab_size=args.vocab)
+            bt = BPETokenizer(vocab_size=args.vocab, pattern=args.pattern)
             bt.train(text, verbose=True)
             bt.save(args.tok_out)
             print(f"Tokenizer salvo em {args.tok_out} ({len(bt)} tokens)")

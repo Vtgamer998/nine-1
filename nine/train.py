@@ -46,6 +46,12 @@ def parse_args():
     p.add_argument("--n_kv_heads", type=int, default=0,
                    help="cabecas K/V para GQA (0 = MHA)")
     p.add_argument("--n_embd", type=int, default=512)
+    p.add_argument("--mlp_mode", type=str, default="gated",
+                   choices=["gelu", "gated"],
+                   help="MLP: 'gated' (SiLU gateado, compativel com llama.cpp) "
+                        "ou 'gelu' (GPT-2 original)")
+    p.add_argument("--mlp_ratio", type=float, default=4.0,
+                   help="razao hidden/embedding do MLP")
     p.add_argument("--batch_size", type=int, default=32)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--max_iters", type=int, default=2000)
@@ -151,6 +157,8 @@ def main():
         dropout=0.0,
         bias=False,
         use_rope=True,  # RoPE por padrao no treino
+        mlp_mode=args.mlp_mode,
+        mlp_ratio=args.mlp_ratio,
     )
 
     model = NINE1(cfg)

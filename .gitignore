@@ -29,3 +29,7 @@ nine/data/music/
 
 # notebooks / UI temporaria
 .ipynb_checkpoints/
+
+# gguf (artefatos de release, nao versionar)
+*.gguf
+vendor/gguf-py/gguf/__pycache__/

@@ -142,6 +142,7 @@ class NINEConfig:
     bias: bool = False             # sem bias em Linear (nanoGPT style)
     mlp_ratio: float = 4.0
     use_rope: bool = True          # RoPE em vez de learned positional embeddings
+    mlp_mode: str = "gelu"         # "gelu" (original) ou "gated" (llama/llama-like)
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "NINEConfig":
@@ -366,15 +367,28 @@ class CausalSelfAttention(nn.Module):
 
 
 class MLP(nn.Module):
+    """Feed-forward network. Suporta MLP GELU (padrao NINE-1) ou MLP gated SiLU (estilo Llama)."""
     def __init__(self, cfg: NINEConfig):
         super().__init__()
         hidden = int(cfg.n_embd * cfg.mlp_ratio)
-        self.c_fc = nn.Linear(cfg.n_embd, hidden, bias=cfg.bias)
-        self.gelu = nn.GELU()
-        self.c_proj = nn.Linear(hidden, cfg.n_embd, bias=cfg.bias)
+        self.mode = cfg.mlp_mode
+        if self.mode == "gated":
+            # Gated SiLU: down_proj(silu(gate_proj(x)) * up_proj(x))
+            self.gate_proj = nn.Linear(cfg.n_embd, hidden, bias=cfg.bias)
+            self.up_proj   = nn.Linear(cfg.n_embd, hidden, bias=cfg.bias)
+            self.down_proj = nn.Linear(hidden, cfg.n_embd, bias=cfg.bias)
+        else:
+            # GPT-2 GELU MLP: c_fc -> GELU -> c_proj
+            self.c_fc = nn.Linear(cfg.n_embd, hidden, bias=cfg.bias)
+            self.gelu = nn.GELU()
+            self.c_proj = nn.Linear(hidden, cfg.n_embd, bias=cfg.bias)
 
     def forward(self, x):
-        return self.c_proj(self.gelu(self.c_fc(x)))
+        if self.mode == "gated":
+            # Silu(x) * up(x) then down_proj
+            return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
+        else:
+            return self.c_proj(self.gelu(self.c_fc(x)))
 
 
 class Block(nn.Module):
@@ -428,8 +442,9 @@ class NINE1(nn.Module):
         self.transformer.wte.weight = self.lm_head.weight
 
         self.apply(self._init_weights)
+        # Inicializacao especializada: q_proj e down_proj/gate_proj+up_proj recebem scaling parecido com LLaMA
         for pn, p in self.named_parameters():
-            if pn.endswith("c_proj.weight"):
+            if pn.endswith("c_proj.weight") or pn.endswith("down_proj.weight"):
                 nn.init.normal_(p, mean=0.0, std=0.02 / math.sqrt(2 * cfg.n_layer))
 
     def _init_weights(self, module):
@@ -580,7 +595,7 @@ class NINE1(nn.Module):
 # ---------------------------------------------------------------------------
 
 def tiny_config(vocab_size: int = 512, block_size: int = 256) -> NINEConfig:
-    """Configuracao 'tiny' para um modelo beem leve (~10M params)."""
+    """Configuracao 'tiny' para um modelo bem leve (~10M params). Usa MLP gated (llama-style)."""
     return NINEConfig(
         vocab_size=vocab_size,
         block_size=block_size,
@@ -591,11 +606,12 @@ def tiny_config(vocab_size: int = 512, block_size: int = 256) -> NINEConfig:
         dropout=0.0,
         bias=False,
         use_rope=True,
+        mlp_mode="gated",
     )
 
 
 def small_config(vocab_size: int = 4096, block_size: int = 512) -> NINEConfig:
-    """Configuracao 'small' para treino no Colab (~30M params)."""
+    """Configuracao 'small' para treino no Colab (~30M params). Usa MLP gated (llama-style)."""
     return NINEConfig(
         vocab_size=vocab_size,
         block_size=block_size,
@@ -606,11 +622,12 @@ def small_config(vocab_size: int = 4096, block_size: int = 512) -> NINEConfig:
         dropout=0.0,
         bias=False,
         use_rope=True,
+        mlp_mode="gated",
     )
 
 
 def medium_config(vocab_size: int = 8192, block_size: int = 1024) -> NINEConfig:
-    """Configuracao 'medium' para ~100M params."""
+    """Configuracao 'medium' para ~100M params. Usa MLP gated (llama-style)."""
     return NINEConfig(
         vocab_size=vocab_size,
         block_size=block_size,
@@ -621,6 +638,7 @@ def medium_config(vocab_size: int = 8192, block_size: int = 1024) -> NINEConfig:
         dropout=0.1,
         bias=False,
         use_rope=True,
+        mlp_mode="gated",
     )
 
 

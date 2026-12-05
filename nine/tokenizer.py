@@ -42,6 +42,11 @@ PAT = r"""'(?:[sdmt]|ll|ve|re)| ?[A-Za-z_\xC0-\xFF\u0100-\u017F]+| ?\d+| ?[^\w\s
 # NOTA: \p{L} NAO inclui underscore, entao adicionamos _ explicitamente
 PAT_UNICODE = r""""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|//[^\n]*|#[^\n]*|'(?:[sdmt]|ll|ve|re)| ?[\p{L}_]+| ?\d+| ?[^\s\w]+|\s+(?!\S)|\s+"""
 
+# Pre-tokenizer EXATO do GPT-2 (identico ao usado pelo llama.cpp quando
+# tokenizer.ggml.pre = "gpt-2", ver src/llama-vocab.cpp LLAMA_VOCAB_PRE_TYPE_GPT2).
+# Use pattern="gpt2" para treinar um tokenizer compativel com llama.cpp.
+GPT2_PAT = r"""'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)"""
+
 
 def _bytes_to_unicode():
     """
@@ -124,20 +129,41 @@ class BPETokenizer:
         tok2 = BPETokenizer.load("tokenizer.json")
     """
 
-    def __init__(self, vocab_size: int = 8192, special_tokens: Optional[List[str]] = None):
+    def __init__(self, vocab_size: int = 8192, special_tokens: Optional[List[str]] = None,
+                 pattern: str = "nine"):
+        """
+        Args:
+            vocab_size: tamanho total do vocabulario (256 bytes + especiais + merges).
+            special_tokens: tokens especiais adicionados apos os 256 bytes.
+            pattern: "nine" (regex proprio, para uso local) ou "gpt2" (pre-tokenizer
+                exato do GPT-2, compativel com llama.cpp quando pre="gpt-2").
+        """
         self.vocab_size = vocab_size
         self.special_tokens = special_tokens or SPECIAL_TOKENS
         self.merges: Dict[Tuple[str, str], str] = {}
         self.vocab: Dict[int, str] = {}
         self.token_to_id: Dict[str, int] = {}
+        self._pat_mode = pattern
         # Tenta usar regex com suporte a Unicode properties; fallback para re padrao
         self._pat_fallback = False
-        try:
-            import regex as _regex
-            self.pat = _regex.compile(PAT_UNICODE)
-        except ImportError:
-            self.pat = re.compile(PAT)
-            self._pat_fallback = True
+        if pattern == "gpt2":
+            try:
+                import regex as _regex
+                self.pat = _regex.compile(GPT2_PAT)
+            except ImportError as exc:
+                raise ImportError(
+                    "pattern='gpt2' exige a lib 'regex' (pip install regex); "
+                    "o modulo 're' do Python nao suporta \\p{L}/\\p{N}."
+                ) from exc
+        elif pattern != "nine":
+            raise ValueError(f"pattern deve ser 'nine' ou 'gpt2', recebido {pattern!r}")
+        else:
+            try:
+                import regex as _regex
+                self.pat = _regex.compile(PAT_UNICODE)
+            except ImportError:
+                self.pat = re.compile(PAT)
+                self._pat_fallback = True
         self._byte_encoder = _byte_encoder
         self._byte_decoder = _byte_decoder
         # Indice de ranks para encode BPE eficiente (par -> ordem do merge)
@@ -371,6 +397,7 @@ class BPETokenizer:
             "vocab": {str(k): v for k, v in self.vocab.items()},
             "special_tokens": self.special_tokens,
             "pat_fallback": self._pat_fallback,
+            "pat_mode": getattr(self, "_pat_mode", "nine"),
         }
         with open(path, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -406,6 +433,7 @@ class BPETokenizer:
         tok = cls(
             vocab_size=payload["vocab_size"],
             special_tokens=payload["special_tokens"],
+            pattern=payload.get("pat_mode", "nine"),
         )
         # Restaura fallback flag
         tok._pat_fallback = payload.get("pat_fallback", False)
